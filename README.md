@@ -24,7 +24,7 @@ If the device already has a compatible secrets.py with WIFI_SSID and WIFI_PASSWO
 4. For the website, use the existing GrowBot attach flow with the printed gb- ID and the robot's normal pairing code. The local key is separate. Wait for the Q9 page to show **Relay online**. Trigger a pose, a gesture, then stop from the website. Confirm that the write count increases and the mode returns to idle in the local page. Try Wiggle on the local page. While it plays, the website should be unable to take over until stop or completion. Either side can stop. Please record the browser, board, pair, relay status, write count, and any error. Never share the key, passwords or raw device backup.
 5. For a Pi-only check, the same page works without installing anything. To test buffered replay, follow [the Pi example](docs/protocol.md#buffered-replay).
 
-**Still to verify:** a real GrowBot phone session and physical movement with this Q9 build. The original body commands are supported. The optional GrowBot arm module, I2C expanders, calibration dance, Wi-Fi recovery portal and account management are outside this build.
+The official GrowBot tester on Pi Chromium drove both Waveshare servos over the live relay. A full phone brain session remains a separate check. The original body commands are supported. The optional GrowBot arm module, I2C expanders, calibration dance, Wi-Fi recovery portal and account management are outside this build.
 
 ## Enabling actuators deliberately
 
@@ -39,6 +39,8 @@ machine.reset()
 Start with an unloaded servo and a small movement near center. Pulses are limited to 1,000–2,000 microseconds. Travel can differ from the original GrowBot calibration. Stop releases PWM, which can let a supported load fall. Network stop is not a hardware emergency stop. Use outputs=False and reset to return to simulation.
 
 ## Recovery and rollback
+
+Use the current UF2. The first build disabled Ctrl+C during automatic startup. If that build is running, power down fully and use BOOTSEL to install the corrected image. The USB interrupt path was retested on the board.
 
 Disconnect actuator power. Ctrl+C returns to the REPL. To disable Q9 startup, remove q9.json with os.remove("q9.json") and reset. This also deletes its key and any Wi-Fi credentials stored there. If USB is inaccessible, use BOOTSEL. Restore the original board-specific firmware and filesystem backup to roll back. Restoring a standard MicroPython image can start an existing main.py again. Keep actuator power off until the original configuration is checked.
 

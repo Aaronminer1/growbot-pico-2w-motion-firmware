@@ -64,7 +64,7 @@ index e470917..0d18c1e 100644
  // Enable networking.
  #define MICROPY_PY_NETWORK 1
 diff --git a/ports/rp2/main.c b/ports/rp2/main.c
-index f43c85e..1750c63 100644
+index f43c85e..27843b3 100644
 --- a/ports/rp2/main.c
 +++ b/ports/rp2/main.c
 @@ -244,7 +244,7 @@ int main(int argc, char **argv) {
@@ -72,7 +72,7 @@ index f43c85e..1750c63 100644
          }
          if (pyexec_mode_kind == PYEXEC_MODE_FRIENDLY_REPL && ret != 0) {
 -            ret = pyexec_file_if_exists("main.py");
-+            ret = pyexec_frozen_module("q9_start.py", false);
++            ret = pyexec_frozen_module("q9_start.py", true);
              if (ret & PYEXEC_FORCED_EXIT) {
                  goto soft_reset_exit;
              }

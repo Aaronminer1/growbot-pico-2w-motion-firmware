@@ -1,6 +1,6 @@
 # Q9 bench record
 
-Tested on a Pico 2 W, Arm build, with motor output disabled. No servo movement was commanded electrically by Q9. The test controller was a Pi 5 over Wi-Fi.
+Initial tests used a Pico 2 W Arm build with motor output disabled. A subsequent live test used two servos on Waveshare CH0 and CH1. The test controller was a Pi 5 over Wi-Fi.
 
 | Check | Observation |
 | --- | --- |
@@ -15,6 +15,10 @@ Tested on a Pico 2 W, Arm build, with motor output disabled. No servo movement w
 | Build review | Patches applied to clean copies of the pinned files and matched the source used to build the image |
 
 The HTTP test included responses taking over half a second. Use complete plans or buffered playback for timed motion. A browser request is not a guaranteed real-time control signal. Earlier ten-minute loaded runs were on Q8. Q9 has not undergone the same endurance test.
+
+## Live GrowBot tester
+
+The corrected UF2 allows USB Ctrl+C during frozen startup. BOOTSEL installation, USB interrupt, relay pairing and output release were verified on the device. In Chromium on the Pi, the [official tester](https://growbot.dev/tester/) paired through the real relay. In simulation the tester sent an acknowledged gesture. With temporary live outputs, the tester moved CH0 and CH1 independently, then sent a 760 ms wiggle and stop. The operator confirmed both servos moved and wiggled. The Pico reported idle and zero widths afterward. An earlier wider pose arrived before the deliberate slider tests. Its source was not established. Only connect one controller at a time and keep the pairing code private.
 
 ## Acceptance checklist for the receiving team
 
