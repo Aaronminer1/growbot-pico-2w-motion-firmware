@@ -1,0 +1,5 @@
+run,poses_sent,skipped,echoed,without_echo,intervals_2_100ms,intervals_75_100ms,intervals_101_499ms,intervals_500ms_plus,longest_echo_gap_ms,logged_safety_releases,interruptions,total_observed_spans_s,longest_observed_span_s
+Q9 replay,,,,,,,,,,,0,0,0
+Stock USB 1,30000,0,29290,710,29098,114,103,6,24628,4,5,21.822,16.955
+Stock USB 2,29996,4,29279,717,28850,161,81,13,24199,11,11,31.253,16.973
+Stock battery,29993,7,29993,0,29672,185,77,8,2577,Unavailable,6,8.34,1.651

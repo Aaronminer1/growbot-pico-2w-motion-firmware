@@ -1,10 +1,42 @@
-# GrowBot Q9
+# GrowBot Pico 2 W motion firmware · Q9
 
-**Bench evaluation for a Raspberry Pi Pico 2 W (Arm) on a Waveshare direct-PWM board.** One image accepts GrowBot body commands over the existing relay, local browser controls and Pi commands. You can switch sources without reflashing. A Pi service is optional.
+GrowBot can run from a phone and a Pico 2 W on a Waveshare direct-PWM board. No Raspberry Pi computer is required. We used two separate phones, a Galaxy S26 and a Galaxy S9+.
 
-[Download the firmware](firmware/Bench-Q9.uf2) · [Checksum](firmware/SHA256SUMS) · [Command reference](docs/protocol.md) · [Build](docs/build.md) · [What was tested](docs/results.md)
+## Why we built Q9
 
-## Brit's first test
+We could see the servo hesitate during a repeating forward walk. Sometimes the movement stopped altogether. The phone was sending a new target every 40 milliseconds. When the next target arrived late, the body could hold an old position or release its outputs after the safety timeout.
+
+One battery run made the problem clear. The phone received an echo for **every one of the 29,993 targets it sent**. The scope still recorded six interruptions spanning 8.34 seconds. A reply could arrive after the instant when the robot needed the command.
+
+## What changed for the robot
+
+Q9 lets the Pico keep time for a planned movement. In the buffered phone configuration, the phone sends numbered one-second blocks. The Pico builds up a reserve of movement, asks for missing blocks and ignores duplicate copies. It continues playing the positions it already has while the phone retries.
+
+During a 2.253-second gap between phone replies, the Pico advanced 56 poses. That is the expected pace at 25 poses per second. If the reserve runs out or the connection stays lost, the bench receiver releases the outputs. Stop takes priority.
+
+**The tradeoff is startup delay.** This approach suits a planned walk or gesture. Steering, balance corrections and stop need fresh input. The existing website can already send ordinary gestures to the UF2. The buffered result used the additional replay software described below.
+
+[Download the UF2](https://raw.githubusercontent.com/Aaronminer1/growbot-pico-2w-motion-firmware/main/firmware/Bench-Q9.uf2) · [Checksum](firmware/SHA256SUMS) · [Command reference](docs/protocol.md) · [Build](docs/build.md) · [What was tested](docs/results.md)
+
+## Findings and recommended integration
+
+The Galaxy S9+ battery walk completed 30,000 poses using Q9 and the direct replay adapter. The scope found **zero sustained PWM interruptions**. Stock GrowBot via its relay had **six interruptions spanning 8.34 seconds** on battery. This comparison includes the transport, sender and firmware changes. The scope measured a signal on the companion channel. Mechanical position was unmeasured.
+
+**[GrowBot integration proposal](docs/growbot.md)** covers the existing website interface, the recommended client change and the additional relay and receiver work required for replay. [Full report](docs/engineering-report.md) includes hardware, Wi-Fi, power and limitations.
+
+[Download the recorded runs](evidence/README.md) · [What changed in Q9](docs/changes.md)
+
+## Start here
+
+- **Using the GrowBot website?** Follow the steps below. The existing relay supports ordinary gestures. No phone build or Pi required.
+- **Reproducing the buffered walk?** Follow the [direct Android guide](bench/README.md). The 20-minute result used extra software on both ends. Flashing this image alone does not enable replay on the website.
+- **Reviewing the results?** Read the [engineering report](docs/engineering-report.md), [changes](docs/changes.md) and [measurement tables](evidence/README.md).
+
+This is an independent bench release for evaluation. Keep a physical power cutoff within reach. Use an isolated test network.
+
+## Flash and connect to GrowBot
+
+**Use your own 2.4 GHz Wi-Fi network.** The firmware contains no bench network name, password or preconfigured device key. Replace both placeholders below locally in the USB console. Do not paste credentials into GitHub, a shared log or the website. A reflash can preserve older files on your board. Explicitly set the network even if the board was previously configured.
 
 Start with a spare Pico 2 W or a complete backup. Disconnect actuator power and leave servo horns free. Q9 starts in simulation on a fresh installation. A previous Q9 configuration survives a firmware update, so check the output mode every time. Existing boot.py still runs. This build replaces automatic main.py execution with Q9. It does not erase old scripts. Check boot.py before flashing.
 
@@ -18,15 +50,15 @@ print(q9.configure("YOUR_2.4_GHZ_SSID", "YOUR_WIFI_PASSWORD", pair=[4,5], growbo
 machine.reset()
 ~~~
 
-If the device already has a compatible secrets.py with WIFI_SSID and WIFI_PASSWORD, omit both positional arguments. Keep the printed key private. It authorizes the local interface. The USB console prints the local address after joining Wi-Fi. If your terminal disconnected on reset, reopen it or use the router client list. In the REPL, import network and print network.WLAN(network.STA_IF).ifconfig()[0] to retrieve the current address. Press Ctrl+D to restart Q9 after using Ctrl+C.
+Keep the printed key private. It authorizes the local interface. The USB console prints the local address after joining Wi-Fi. If your terminal disconnected on reset, reopen it or use the router client list. In the REPL, import network and print network.WLAN(network.STA_IF).ifconfig()[0] to retrieve the current address. Press Ctrl+D to restart Q9 after using Ctrl+C.
 
-3. On a trusted, isolated LAN, open the printed http address on a phone or Pi. Enter the device key and choose **Connect**. Confirm **Simulation • outputs off**. The page should show the selected channels. A local test can run without a relay by setting growbot=False.
+3. On a trusted, isolated LAN, open the printed http address on a phone. Enter the device key and choose **Connect**. Confirm **Simulation • outputs off**. The page should show the selected channels. A local test can run without a relay by setting growbot=False.
 4. For the website, use the existing GrowBot attach flow with the printed gb- ID and the robot's normal pairing code. The local key is separate. Wait for the Q9 page to show **Relay online**. Trigger a pose, a gesture, then stop from the website. Confirm that the write count increases and the mode returns to idle in the local page. Try Wiggle on the local page. While it plays, the website should be unable to take over until stop or completion. Either side can stop. Please record the browser, board, pair, relay status, write count, and any error. Never share the key, passwords or raw device backup.
-5. For a Pi-only check, the same page works without installing anything. To test buffered replay, follow [the Pi example](docs/protocol.md#buffered-replay).
+5. Check the controller status and confirm stop releases the outputs. Keep only one controller active.
 
-The official GrowBot tester on Pi Chromium drove both Waveshare servos over the live relay. A full phone brain session remains a separate check. The original body commands are supported. The optional GrowBot arm module, I2C expanders, calibration dance, Wi-Fi recovery portal and account management are outside this build.
+The official [GrowBot tester](https://growbot.dev/tester/) drove both Waveshare servos over the live relay during the earlier browser work. A full phone brain session remains a separate check. The original body commands are supported. The optional GrowBot arm module, I2C expanders, calibration dance, Wi-Fi recovery portal and account management are outside this build.
 
-## Enabling actuators deliberately
+## Enabling actuators
 
 Only after testing the correct mapping in simulation, checking clearances and arranging an independent power cutoff, press Ctrl+C in USB and run the following. Disconnect power first. Enabling outputs persists until changed. All 16 GPIOs 0–15 must be dedicated to PWM when using a full frame or replay.
 
@@ -48,4 +80,4 @@ Disconnect actuator power. Ctrl+C returns to the REPL. To disable Q9 startup, re
 
 The local page and API use HTTP with a device key on a trusted network. HTTP does not encrypt the key. Replay uses UDP with source filtering, session IDs and CRC32, which do not authenticate a hostile sender. Do not expose these ports to the internet. The GrowBot link uses outbound WSS with certificate validation and depends on the existing relay for user authorization. Enabling it sends the device ID and presence to that service. The image contains the relay hostname and a public trust anchor. No personal credentials or device-specific keys are bundled.
 
-See [component notices](notices/). The gesture engine is adapted from the supplied GrowBot project. This private evaluation kit does not grant redistribution rights to third-party materials.
+See [component notices](notices/). The gesture engine is adapted from the supplied GrowBot project. This evaluation kit does not grant redistribution rights to third-party materials.

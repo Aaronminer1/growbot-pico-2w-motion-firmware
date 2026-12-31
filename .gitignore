@@ -8,3 +8,9 @@ secrets.py
 *.bin
 *.log
 .vscode/
+*.jks
+*.apk
+*.idsig
+bench/android/assets/forward-*.js
+bench/android/assets/relay-transport.js
+bench/android/assets/walk.json

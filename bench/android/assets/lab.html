@@ -1,0 +1,31 @@
+<meta name="viewport" content="width=device-width,initial-scale=1"><style>body{background:#102832;color:#e7f4ef;font:16px/1.5 sans-serif;padding:5%}button{background:#ff9966;font:inherit;padding:16px;width:100%;border:0;border-radius:12px}pre{white-space:pre-wrap}</style>
+Q9 / DIRECT WI-FI<h2>Walk / 4 s buffer</h2><button id="halt">Stop and release</button><pre id="report">Connecting</pre>
+<script src="forward-walk.js"></script><script src="forward-basic.js"></script><script type=module>
+import {RelayBody} from './relay-transport.js';
+import {attachReplay} from './replay.mjs';
+let policy=new GBForwardBasic.Policy(await (await fetch('walk.json')).json(),{L_OFF:-10,R_OFF:-2,SWAP:false});let sid=Array.from(crypto.getRandomValues(new Uint8Array(16)),x=>x.toString(16).padStart(2,'0')).join(''),body=new RelayBody('bench'),done=false,n=0,info={},errors=0;
+body.ws={readyState:1,send:()=>{throw Error('wrong lane')}};
+function tx(m){
+ let a=JSON.parse(Bench.send(JSON.stringify(m))||'{}');
+ if(!a.t)errors++;
+ if(a.sid===sid){info=a;if(a.t==='q9_ack'||a.t==='q9_gap')q.receive(a)}
+ return a;
+}
+let q=attachReplay(body,sid,tx,()=>stop('Timeout'));
+function stop(s){if(done)return;done=true; q.stop();Bench.end();report.textContent=s+' / '+n+' sent';}
+halt.onclick=()=>stop('Stopped');
+
+function step(){
+ if(done)return;
+ let a=tx({t:'poll',sid});
+ if(a.state && a.state!=='run'){stop(a.state);return}
+ if(a.sid===sid&&a.next===n+1&&a.due<=4200&&n<a.count){
+
+ let steps=Array.from({length:25},()=>{let [l,r]=policy.tickBody().servo;return {l,r,ms:40}});
+ n++;q.act(steps,'append');
+ }
+ if(!done)report.textContent=[info.live?'LIVE':'SIMULATION',n+' sent',info.played+' started',info.gaps+' gaps',info.duplicates+' duplicates',errors+' transport errors'].join('\n');
+
+}
+window.qstep=step;window.qstop=()=>stop('Stopped');
+</script>

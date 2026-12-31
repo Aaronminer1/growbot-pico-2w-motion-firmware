@@ -1,0 +1,5 @@
+condition,windows,mean_V,AC_rms_mV,median_pp_mV,mean_pp_mV,p95_pp_mV,min_V,max_V,windows_at_least_100mV_pp_pct
+initial idle,382,3.31294,7.32,60.71,63.36,91.06,3.2563,3.398,4.19
+auto idle,384,3.32748,8.53,60.71,65.42,89.54,3.2665,3.4081,2.08
+forced idle,383,3.31471,7.29,60.71,60.76,80.94,3.2563,3.398,1.57
+forced walk,2292,3.31502,7.4,60.71,66.71,91.06,3.2563,3.398,3.01

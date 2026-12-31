@@ -20,13 +20,5 @@ The HTTP test included responses taking over half a second. Use complete plans o
 
 The corrected UF2 allows USB Ctrl+C during frozen startup. BOOTSEL installation, USB interrupt, relay pairing and output release were verified on the device. In Chromium on the Pi, the [official tester](https://growbot.dev/tester/) paired through the real relay. In simulation the tester sent an acknowledged gesture. With temporary live outputs, the tester moved CH0 and CH1 independently, then sent a 760 ms wiggle and stop. The operator confirmed both servos moved and wiggled. The Pico reported idle and zero widths afterward. An earlier wider pose arrived before the deliberate slider tests. Its source was not established. Only connect one controller at a time and keep the pairing code private.
 
-## Acceptance checklist for the receiving team
 
-- [ ] Confirm hardware uses the direct PWM mapping and no peripheral conflicts.
-- [ ] Pair through the actual website in simulation and check the normal attach workflow.
-- [ ] Verify gestures, queued actions, stop, and a phone disconnect. Check the idle state on the local page.
-- [ ] Try the local controller on the same image and confirm busy and stop behavior.
-- [ ] Test the Pi replay example on an isolated LAN if using a movement server.
-- [ ] Only after those checks, qualify one unloaded actuator at a time with an independent cutoff.
-
-This is a test candidate. No phone-to-relay-to-physical-servo pass is claimed.
+See the [completed phone and power measurements](engineering-report.md).
