@@ -1,0 +1,10 @@
+__pycache__/
+*.pyc
+q9.json*
+secrets.py
+.env*
+*.pem
+*.key
+*.bin
+*.log
+.vscode/

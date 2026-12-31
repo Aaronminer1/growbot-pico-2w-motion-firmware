@@ -1,0 +1,315 @@
+diff --git a/src/cyw43_ctrl.c b/src/cyw43_ctrl.c
+index 8d7f0b8..74c3638 100644
+--- a/src/cyw43_ctrl.c
++++ b/src/cyw43_ctrl.c
+@@ -351,6 +351,7 @@ void cyw43_cb_process_async_event(void *cb_data, const cyw43_async_event_t *ev)
+         }
+ 
+     } else if (ev->event_type == CYW43_EV_DISASSOC) {
++        bench_flush();
+         cyw43_cb_tcpip_set_link_down(self, CYW43_ITF_STA);
+         self->wifi_join_state = 0x0000;
+ 
+@@ -410,6 +411,7 @@ void cyw43_cb_process_async_event(void *cb_data, const cyw43_async_event_t *ev)
+                 }
+             } else {
+                 // Link is down
++                bench_flush();
+                 cyw43_cb_tcpip_set_link_down(self, ev->interface);
+             }
+         }
+@@ -578,6 +580,7 @@ void cyw43_wifi_set_up(cyw43_t *self, int itf, bool up, uint32_t country) {
+         }
+         if (self->itf_state & (1 << itf)) {
+             cyw43_cb_tcpip_deinit(self, itf);
++            bench_flush();
+             self->itf_state &= ~(1 << itf);
+         }
+     }
+diff --git a/src/cyw43_ll.c b/src/cyw43_ll.c
+index dc58df1..3903768 100644
+--- a/src/cyw43_ll.c
++++ b/src/cyw43_ll.c
+@@ -297,7 +297,29 @@ static void cyw43_xxd(size_t len, const uint8_t *buf) {
+ static int cyw43_ll_sdpcm_poll_device(cyw43_int_t *self, size_t *len, uint8_t **buf);
+ static void cyw43_write_iovar_n(cyw43_int_t *self, const char *var, size_t len, const void *buf, uint32_t iface);
+ 
++// Single radio, serialized by cyw43's normal network lock.
++uint32_t q4_rx[8];
++volatile uint32_t bench_stats[28]; // submitted, queued, drained, full, expired, errors, high water, max age us
++#define BENCH_DEPTH 8
++static struct {
++    uint32_t stamp;
++    uint16_t length;
++    uint8_t iface;
++    uint8_t bytes[1536];
++} bench_q[BENCH_DEPTH];
++static unsigned bench_head, bench_count;
++static bool bench_blocked;
++static uint32_t bench_start;
++
++void bench_flush(void) {
++    bench_stats[14] += bench_count;
++    bench_head = bench_count = 0;
++    bench_stats[8] = 0;
++    bench_blocked = false;
++}
++
+ void cyw43_ll_init(cyw43_ll_t *self_in, void *cb_data) {
++    bench_flush();
+     cyw43_int_t *self = CYW_INT_FROM_LL(self_in);
+ 
+     self->cb_data = cb_data;
+@@ -312,6 +334,7 @@ void cyw43_ll_init(cyw43_ll_t *self_in, void *cb_data) {
+ }
+ 
+ void cyw43_ll_deinit(cyw43_ll_t *self_in) {
++    bench_flush();
+     #if CYW43_USE_SPI
+     cyw43_int_t *self = CYW_INT_FROM_LL(self_in);
+     cyw43_spi_deinit(self);
+@@ -792,7 +815,7 @@ struct sdpcm_bdc_header_t {
+     uint8_t data_offset;
+ };
+ 
+-int cyw43_ll_send_ethernet(cyw43_ll_t *self_in, int itf, size_t len, const void *buf, bool is_pbuf) {
++static int bench_send_now(cyw43_ll_t *self_in, int itf, size_t len, const void *buf, bool is_pbuf) {
+     cyw43_int_t *self = CYW_INT_FROM_LL(self_in);
+ 
+     if (SDPCM_HEADER_LEN + 2 + sizeof(struct sdpcm_bdc_header_t) + len > sizeof(self->spid_buf)) {
+@@ -816,7 +839,8 @@ int cyw43_ll_send_ethernet(cyw43_ll_t *self_in, int itf, size_t len, const void
+     }
+ 
+     // do transfer
+-    return cyw43_sdpcm_send_common(self, DATA_HEADER, 6 + len, self->spid_buf);
++    int rc = cyw43_sdpcm_send_common(self, DATA_HEADER, 6 + len, self->spid_buf);
++    return rc;
+ }
+ 
+ static int sdpcm_process_rx_packet(cyw43_int_t *self, uint8_t *buf, size_t *out_len, uint8_t **out_buf) {
+@@ -844,7 +868,10 @@ static int sdpcm_process_rx_packet(cyw43_int_t *self, uint8_t *buf, size_t *out_
+         // a valid header, check the bus data credit
+         uint8_t credit = header->bus_data_credit - self->wwd_sdpcm_last_bus_data_credit;
+         if (credit <= 20) {
++            if (credit) { bench_stats[22]++; }
+             self->wwd_sdpcm_last_bus_data_credit = header->bus_data_credit;
++        } else {
++            bench_stats[23]++;
+         }
+     }
+ 
+@@ -1003,6 +1030,8 @@ static int cyw43_ll_sdpcm_poll_device(cyw43_int_t *self, size_t *len, uint8_t **
+ 
+ #else // SPI version follows
+ 
++static int bench_rx_frame(cyw43_int_t *self, size_t *len, uint8_t **buf, uint32_t bus_gspi_status);
++
+ static int cyw43_ll_sdpcm_poll_device(cyw43_int_t *self, size_t *len, uint8_t **buf) {
+     // First check the SDIO interrupt line to see if the WLAN notified us
+     if (!self->had_successful_packet && cyw43_cb_read_host_interrupt_pin(self->cb_data) != host_interrupt_pin_active) {
+@@ -1064,12 +1093,6 @@ static int cyw43_ll_sdpcm_poll_device(cyw43_int_t *self, size_t *len, uint8_t **
+     }
+     CYW43_STAT_INC(SPI_PACKET_AVAILABLE);
+ 
+-    // See whd_bus_spi_read_frame
+-    #define PAYLOAD_MTU 1500
+-    #define LINK_HEADER 30
+-    #define ETHERNET_SIZE 14
+-    #define LINK_MTU PAYLOAD_MTU + LINK_HEADER + ETHERNET_SIZE
+-    #define GSPI_PACKET_OVERHEAD 8
+     uint32_t bus_gspi_status = 0;
+ 
+     for (int i = 0; i < 1000; ++i) {
+@@ -1083,6 +1106,16 @@ static int cyw43_ll_sdpcm_poll_device(cyw43_int_t *self, size_t *len, uint8_t **
+         return -1;
+     }
+ 
++    return bench_rx_frame(self, len, buf, bus_gspi_status);
++}
++
++static int bench_rx_frame(cyw43_int_t *self, size_t *len, uint8_t **buf, uint32_t bus_gspi_status) {
++    // See whd_bus_spi_read_frame
++    #define PAYLOAD_MTU 1500
++    #define LINK_HEADER 30
++    #define ETHERNET_SIZE 14
++    #define LINK_MTU PAYLOAD_MTU + LINK_HEADER + ETHERNET_SIZE
++    #define GSPI_PACKET_OVERHEAD 8
+     uint32_t bytes_pending = 0;
+     if (bus_gspi_status & GSPI_PACKET_AVAILABLE) {
+         bytes_pending = (bus_gspi_status >> 9) & 0x7FF;
+@@ -1123,6 +1156,118 @@ static int cyw43_ll_sdpcm_poll_device(cyw43_int_t *self, size_t *len, uint8_t **
+ 
+ #endif
+ 
++static bool bench_ready(cyw43_int_t *self) {
++    return !self->wlan_flow_control &&
++        self->wwd_sdpcm_last_bus_data_credit != self->wwd_sdpcm_packet_transmit_sequence_number;
++}
++
++static void bench_drain(cyw43_ll_t *ll) {
++    cyw43_int_t *self = CYW_INT_FROM_LL(ll);
++    if (bench_blocked && bench_ready(self)) {
++        uint32_t span = cyw43_hal_ticks_us() - bench_start;
++        bench_stats[10] = span;
++        if (span > bench_stats[11]) { bench_stats[11] = span; }
++        bench_blocked = false;
++    }
++    while (bench_count) {
++        unsigned i = bench_head;
++        uint32_t age = cyw43_hal_ticks_us() - bench_q[i].stamp;
++        if (age > bench_stats[7]) { bench_stats[7] = age; }
++        if (age >= 120000) {
++            bench_stats[4]++;
++        } else if (!bench_ready(self)) {
++            break;
++        } else {
++            int rc = bench_send_now(ll, bench_q[i].iface, bench_q[i].length, bench_q[i].bytes, false);
++            bench_stats[rc ? 5 : 2]++;
++        }
++        bench_head = (i + 1) % BENCH_DEPTH;
++        bench_count--;
++        bench_stats[8] = bench_count;
++    }
++}
++
++int cyw43_ll_send_ethernet(cyw43_ll_t *ll, int itf, size_t len, const void *buf, bool is_pbuf) {
++    cyw43_int_t *self = CYW_INT_FROM_LL(ll);
++    bench_stats[0]++;
++    bench_drain(ll);
++    if (!bench_count && bench_ready(self)) {
++        int rc = bench_send_now(ll, itf, len, buf, is_pbuf);
++        if (rc) { bench_stats[5]++; }
++        return rc;
++    }
++    if (!bench_blocked) {
++        if (self->wlan_flow_control) { bench_stats[16]++; }
++        if (self->wwd_sdpcm_last_bus_data_credit == self->wwd_sdpcm_packet_transmit_sequence_number) { bench_stats[17]++; }
++        bench_start = cyw43_hal_ticks_us();
++        bench_stats[9]++;
++        bench_blocked = true;
++    }
++    if (len > sizeof(bench_q[0].bytes)) {
++        bench_stats[15]++;
++        return -CYW43_EINVAL;
++    }
++    if (bench_count == BENCH_DEPTH) {
++        bench_stats[3]++;
++        return -CYW43_EIO;
++    }
++    unsigned i = (bench_head + bench_count) % BENCH_DEPTH;
++    if (is_pbuf) {
++        if (pbuf_copy_partial((const struct pbuf *)buf, bench_q[i].bytes, len, 0) != len) {
++            bench_stats[5]++;
++            return -CYW43_EIO;
++        }
++    } else {
++        memcpy(bench_q[i].bytes, buf, len);
++    }
++    bench_q[i].length = len;
++    bench_q[i].iface = itf;
++    bench_q[i].stamp = cyw43_hal_ticks_us();
++    bench_count++;
++    bench_stats[8] = bench_count;
++    bench_stats[1]++;
++    if (bench_count > bench_stats[6]) { bench_stats[6] = bench_count; }
++    return 0;
++}
++
++// Only in the serialized PendSV network context. Never fabricate radio credits.
++static void bench_probe(cyw43_ll_t *ll) {
++    cyw43_int_t *self = CYW_INT_FROM_LL(ll);
++    if (!bench_blocked || bench_ready(self)) { return; }
++    if (!self->bus_is_up) { bench_stats[18]++; return; }
++    if (cyw43_ll_has_work(ll)) { bench_stats[19]++; return; } // normal host wake path
++    bench_stats[20]++;
++    uint32_t status = cyw43_read_reg_u32(self, BUS_FUNCTION, SPI_STATUS_REGISTER);
++    if (status == 0xffffffffu || (status & F2_F3_FIFO_RD_UNDERFLOW)) { bench_stats[24]++; return; }
++    if (!(status & GSPI_PACKET_AVAILABLE)) { return; }
++    unsigned n = (status >> 9) & 0x7ff;
++    if (!n || n > 1536) { bench_stats[24]++; return; }
++    bench_stats[21]++;
++    size_t len = 0;
++    uint8_t *buf = NULL;
++    int ret = bench_rx_frame(self, &len, &buf, status);
++    if (ret == ASYNCEVENT_HEADER) {
++        cyw43_cb_process_async_event(self, cyw43_ll_parse_async_event(len, buf));
++    } else if (ret == DATA_HEADER) {
++        cyw43_cb_process_ethernet(self->cb_data, len >> 31, len & 0x7fffffff, buf);
++    } else if (ret != -4) {
++        bench_stats[25]++;
++    }
++    if (bench_ready(self)) { bench_stats[26]++; }
++    if (self->had_successful_packet) { bench_stats[27]++; }
++}
++
++// Called from RP2's existing periodic network soft timer, under the network lock.
++void bench_tick(cyw43_ll_t *ll) {
++    if (bench_count || bench_blocked) {
++        bench_stats[12]++;
++        uint32_t sent = bench_stats[2];
++        bench_probe(ll);
++        bench_drain(ll);
++        bench_stats[13] += bench_stats[2] - sent;
++    }
++}
++
+ void cyw43_ll_process_packets(cyw43_ll_t *self_in) {
+     cyw43_int_t *self = CYW_INT_FROM_LL(self_in);
+     for (;;) {
+@@ -1147,6 +1292,7 @@ void cyw43_ll_process_packets(cyw43_ll_t *self_in) {
+             CYW43_DEBUG("got unexpected packet %d\n", ret);
+         }
+     }
++    bench_drain(self_in);
+ }
+ 
+ // will read the ioctl from buf
+diff --git a/src/cyw43_ll.h b/src/cyw43_ll.h
+index fe7c68f..638a9aa 100644
+--- a/src/cyw43_ll.h
++++ b/src/cyw43_ll.h
+@@ -267,6 +267,8 @@ typedef struct _cyw43_ll_t {
+     uint32_t opaque[CYW43_LL_STATE_SIZE_WORDS]; // note: array of words
+ } cyw43_ll_t;
+ 
++void bench_flush(void);
++void bench_tick(cyw43_ll_t *ll);
+ void cyw43_ll_init(cyw43_ll_t *self, void *cb_data);
+ void cyw43_ll_deinit(cyw43_ll_t *self);
+ 
+diff --git a/src/cyw43_lwip.c b/src/cyw43_lwip.c
+index 1bb5c6b..83f7ea5 100644
+--- a/src/cyw43_lwip.c
++++ b/src/cyw43_lwip.c
+@@ -269,6 +269,9 @@ void cyw43_cb_tcpip_deinit(cyw43_t *self, int itf) {
+     }
+ }
+ 
++
++extern uint32_t q4_rx[8];
++
+ void cyw43_cb_process_ethernet(void *cb_data, int itf, size_t len, const uint8_t *buf) {
+     cyw43_t *self = cb_data;
+     struct netif *netif = &self->netif[itf];
+@@ -280,12 +283,19 @@ void cyw43_cb_process_ethernet(void *cb_data, int itf, size_t len, const uint8_t
+     if (netif->flags & NETIF_FLAG_LINK_UP) {
+         struct pbuf *p = pbuf_alloc(PBUF_RAW, len, PBUF_POOL);
+         if (p != NULL) {
+-            pbuf_take(p, buf, len);
++            if (pbuf_take(p, buf, len) != ERR_OK) {
++                q4_rx[1]++; pbuf_free(p); return;
++            }
+             if (netif->input(p, netif) != ERR_OK) {
+-                pbuf_free(p);
++                q4_rx[2]++; pbuf_free(p);
++            } else {
+             }
+             CYW43_STAT_INC(PACKET_IN_COUNT);
++        } else {
++            q4_rx[0]++;
+         }
++    } else {
++        q4_rx[3]++;
+     }
+ }
+ 

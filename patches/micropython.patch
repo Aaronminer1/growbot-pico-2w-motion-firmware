@@ -1,0 +1,119 @@
+diff --git a/extmod/modlwip.c b/extmod/modlwip.c
+index 0e2df8f..187f2b6 100644
+--- a/extmod/modlwip.c
++++ b/extmod/modlwip.c
+@@ -296,7 +296,7 @@ static const int8_t error_lookup_table[] = {
+ #define MOD_NETWORK_SOCK_RAW (3)
+ 
+ // Total queue length for buffered UDP/raw incoming packets.
+-#define LWIP_INCOMING_PACKET_QUEUE_LEN (4)
++#define LWIP_INCOMING_PACKET_QUEUE_LEN (12)
+ 
+ typedef struct _lwip_incoming_packet_t {
+     struct pbuf *pbuf;
+@@ -453,13 +453,23 @@ static inline void exec_user_callback(lwip_socket_obj_t *socket) {
+     }
+ }
+ 
++
++extern uint32_t q4_rx[8];
++
+ static void udp_raw_incoming(lwip_socket_obj_t *socket, struct pbuf *p, const ip_addr_t *addr, u16_t port) {
+     lwip_incoming_packet_t *slot = &socket->incoming.udp_raw.array[socket->incoming.udp_raw.iput];
+     if (slot->pbuf != NULL) {
+-        // No room in the inn, drop the packet.
++        q4_rx[4]++;
+         pbuf_free(p);
+     } else {
+         slot->pbuf = p;
++        {
++            unsigned depth = 0;
++            for (size_t k = 0; k < LWIP_INCOMING_PACKET_QUEUE_LEN; k++) {
++                depth += socket->incoming.udp_raw.array[k].pbuf != NULL;
++            }
++            if (depth > q4_rx[5]) { q4_rx[5] = depth; }
++        }
+         slot->peer_addr = *addr;
+         slot->peer_port = port;
+         socket->incoming.udp_raw.iput = (socket->incoming.udp_raw.iput + 1) % LWIP_INCOMING_PACKET_QUEUE_LEN;
+@@ -641,6 +651,7 @@ static mp_uint_t lwip_raw_udp_send(lwip_socket_obj_t *socket, const byte *buf, m
+     // FIXME: maybe PBUF_ROM?
+     struct pbuf *p = pbuf_alloc(PBUF_TRANSPORT, len, PBUF_RAM);
+     if (p == NULL) {
++        q4_rx[6]++;
+         MICROPY_PY_LWIP_EXIT
+         *_errno = MP_ENOMEM;
+         return -1;
+@@ -669,6 +680,7 @@ static mp_uint_t lwip_raw_udp_send(lwip_socket_obj_t *socket, const byte *buf, m
+         }
+     }
+ 
++    if (err != ERR_OK && err != 1) { q4_rx[7]++; }
+     pbuf_free(p);
+ 
+     MICROPY_PY_LWIP_EXIT
+diff --git a/ports/rp2/boards/RPI_PICO2_W/mpconfigboard.h b/ports/rp2/boards/RPI_PICO2_W/mpconfigboard.h
+index e470917..0d18c1e 100644
+--- a/ports/rp2/boards/RPI_PICO2_W/mpconfigboard.h
++++ b/ports/rp2/boards/RPI_PICO2_W/mpconfigboard.h
+@@ -1,5 +1,5 @@
+ // Board and hardware specific configuration
+-#define MICROPY_HW_BOARD_NAME                   "Raspberry Pi Pico 2 W"
++#define MICROPY_HW_BOARD_NAME                   "Raspberry Pi Pico 2 W Bench-Q9"
+ 
+ // Enable networking.
+ #define MICROPY_PY_NETWORK 1
+diff --git a/ports/rp2/main.c b/ports/rp2/main.c
+index f43c85e..1750c63 100644
+--- a/ports/rp2/main.c
++++ b/ports/rp2/main.c
+@@ -244,7 +244,7 @@ int main(int argc, char **argv) {
+             goto soft_reset_exit;
+         }
+         if (pyexec_mode_kind == PYEXEC_MODE_FRIENDLY_REPL && ret != 0) {
+-            ret = pyexec_file_if_exists("main.py");
++            ret = pyexec_frozen_module("q9_start.py", false);
+             if (ret & PYEXEC_FORCED_EXIT) {
+                 goto soft_reset_exit;
+             }
+diff --git a/ports/rp2/modmachine.c b/ports/rp2/modmachine.c
+index fc71177..9216fd1 100644
+--- a/ports/rp2/modmachine.c
++++ b/ports/rp2/modmachine.c
+@@ -57,7 +57,20 @@
+ #define RP2_RESET_PWRON (1)
+ #define RP2_RESET_WDT (3)
+ 
++extern uint32_t q4_rx[8];
++extern volatile uint32_t bench_stats[28];
++static mp_obj_t bench_wifi_stats(void) {
++    mp_obj_t data[36];
++    for (size_t i = 0; i < 28; i++) {
++        data[i] = mp_obj_new_int_from_uint(bench_stats[i]);
++    }
++    for (unsigned i = 0; i < 8; i++) { data[28+i] = mp_obj_new_int_from_uint(q4_rx[i]); }
++    return mp_obj_new_tuple(36, data);
++}
++static MP_DEFINE_CONST_FUN_OBJ_0(bench_wifi_stats_obj, bench_wifi_stats);
++
+ #define MICROPY_PY_MACHINE_EXTRA_GLOBALS \
++    { MP_ROM_QSTR(MP_QSTR_wifi_tx_stats), MP_ROM_PTR(&bench_wifi_stats_obj) }, \
+     { MP_ROM_QSTR(MP_QSTR_Pin),                 MP_ROM_PTR(&machine_pin_type) }, \
+     { MP_ROM_QSTR(MP_QSTR_RTC),                 MP_ROM_PTR(&machine_rtc_type) }, \
+     { MP_ROM_QSTR(MP_QSTR_Timer),               MP_ROM_PTR(&machine_timer_type) }, \
+diff --git a/ports/rp2/mpnetworkport.c b/ports/rp2/mpnetworkport.c
+index f47429d..006add4 100644
+--- a/ports/rp2/mpnetworkport.c
++++ b/ports/rp2/mpnetworkport.c
+@@ -145,6 +145,11 @@ void lwip_poll_hook(void) {
+ 
+ // This is called by soft_timer and executes at PendSV level.
+ static void mp_network_soft_timer_callback(soft_timer_entry_t *self) {
++    #if MICROPY_PY_NETWORK_CYW43
++    if (cyw43_poll != NULL && cyw43_state.itf_state) {
++        bench_tick(&cyw43_state.cyw43_ll);
++    }
++    #endif
+     // Run the lwIP internal updates.
+     sys_check_timeouts();
+ 
